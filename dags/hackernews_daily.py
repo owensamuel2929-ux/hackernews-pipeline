@@ -116,12 +116,43 @@ with DAG(
         python_callable=task_transform_author_agg,
     )
 
+    # ── TASK 7: notify_pipeline_run ──────────────────────────────────────────
+    # Writes a record to pipeline_runs once all transforms succeed.
+    # The Streamlit dashboard reads this table to show "last updated" time.
+    def task_notify_pipeline_run(**context):
+        from datetime import date
+        import psycopg2
+        from airflow.hooks.base import BaseHook
+        ds = context.get("ds") or str(date.today())
+        stories = context["ti"].xcom_pull(key="stories", task_ids="fetch_story_details")
+        stories_loaded = len(stories) if stories else 0
+
+        c = BaseHook.get_connection("postgres_hackernews")
+        conn = psycopg2.connect(
+            host=c.host, port=c.port or 6543,
+            dbname=c.schema, user=c.login, password=c.password,
+        )
+        sql = """
+            INSERT INTO pipeline_runs (run_date, completed_at, stories_loaded)
+            VALUES (%s, NOW(), %s)
+            ON CONFLICT (run_date)
+            DO UPDATE SET completed_at = NOW(), stories_loaded = EXCLUDED.stories_loaded;
+        """
+        with conn.cursor() as cur:
+            cur.execute(sql, (ds, stories_loaded))
+        conn.commit()
+        conn.close()
+        print(f"pipeline_runs updated: {ds}, {stories_loaded} stories")
+
+    notify_run = PythonOperator(
+        task_id="notify_pipeline_run",
+        python_callable=task_notify_pipeline_run,
+    )
+
     # ── TASK ORDER ───────────────────────────────────────────────────────────
-    # fetch_ids → fetch_details → load_raw → transform_story_facts
-    #                                      → transform_domain_agg   (parallel)
-    #                                      → transform_author_agg   (parallel)
+    # fetch_ids → fetch_details → load_raw → [transform_* (parallel)] → notify_run
     fetch_ids >> fetch_details >> load_raw >> [
         transform_story_facts,
         transform_domain_agg,
         transform_author_agg,
-    ]
+    ] >> notify_run
