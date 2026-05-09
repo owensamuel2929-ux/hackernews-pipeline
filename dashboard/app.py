@@ -6,9 +6,16 @@ import pandas as pd
 import plotly.express as px
 import psycopg2
 import streamlit as st
-from dotenv import load_dotenv
 
-load_dotenv(dotenv_path=os.path.join(os.path.dirname(__file__), "..", ".env"))
+# Manually load .env from the parent directory (hackernews-pipeline/.env)
+_env_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".env")
+if os.path.exists(_env_path):
+    with open(_env_path) as _f:
+        for _line in _f:
+            _line = _line.strip()
+            if _line and not _line.startswith("#") and "=" in _line:
+                _k, _, _v = _line.partition("=")
+                os.environ.setdefault(_k.strip(), _v.strip())
 
 st.set_page_config(
     page_title="HackerNews Pipeline",
@@ -17,6 +24,7 @@ st.set_page_config(
 )
 
 STOP_WORDS = {
+    # articles / prepositions / conjunctions
     "a", "an", "the", "and", "or", "but", "in", "on", "at", "to", "for",
     "of", "with", "is", "are", "was", "were", "be", "been", "being",
     "have", "has", "had", "do", "does", "did", "will", "would", "could",
@@ -24,15 +32,25 @@ STOP_WORDS = {
     "these", "those", "i", "you", "he", "she", "we", "they", "my", "your",
     "his", "her", "our", "their", "not", "no", "so", "if", "as", "by",
     "from", "up", "about", "into", "through", "how", "what", "why", "when",
-    "who", "which", "all", "vs", "new", "using", "via", "just", "get",
-    "one", "two", "use", "also", "more",
+    "who", "which", "all", "vs", "via", "per", "than", "then", "now",
+    # generic verbs / filler
+    "get", "use", "used", "using", "make", "made", "build", "built",
+    "just", "also", "more", "still", "even", "ever", "much", "many",
+    "one", "two", "first", "last", "over", "after", "before", "between",
+    "while", "without", "within", "like", "well", "back", "work", "works",
+    # HN-specific prefixes (Show HN, Ask HN, Tell HN)
+    "show", "ask", "tell", "hn",
+    # other low-signal words from titles
+    "new", "text", "system", "fail", "fails", "failed", "here", "time",
+    "way", "need", "want", "take", "give", "know", "think", "come", "let",
+    "part", "case", "type", "side", "end", "next", "same", "good", "bad",
 }
 
 
 def _query(sql: str, params=None) -> pd.DataFrame:
-    conn_str = os.getenv("POSTGRES_CONN")
+    conn_str = os.getenv("POSTGRES_CONN") or st.secrets.get("POSTGRES_CONN")
     if not conn_str:
-        st.error("POSTGRES_CONN environment variable not set.")
+        st.error("POSTGRES_CONN not set. Add it to .env or Streamlit secrets.")
         st.stop()
     conn = psycopg2.connect(conn_str)
     try:
@@ -93,6 +111,10 @@ def load_post_times(date: str) -> pd.DataFrame:
 # ── SIDEBAR ───────────────────────────────────────────────────────────────────
 st.sidebar.title("📰 HackerNews Pipeline")
 st.sidebar.caption("Daily batch · Airflow · Supabase")
+
+if st.sidebar.button("🔄 Refresh data"):
+    st.cache_data.clear()
+    st.rerun()
 
 dates = load_available_dates()
 if not dates:
